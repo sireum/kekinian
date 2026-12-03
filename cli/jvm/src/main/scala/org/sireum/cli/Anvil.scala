@@ -181,7 +181,10 @@ object Anvil {
       cpMax = 0,
       genVerilog = F,
       simOpt = None(),
-      recursiveDepthMax = 8
+      recursiveDepthMax = 8,
+      loopInvariantHoist = F,
+      arrayInitBurst = F,
+      perFunctionIp = F,
     )
 
 
