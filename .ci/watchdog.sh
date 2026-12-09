@@ -8,6 +8,14 @@
 # evidence of what the threads were waiting on.  The longest silence in a passing run
 # is under ten minutes, so the limit can sit well clear of it.
 #
+# What it found (run 48326544188, 2026-12-09): proyek's main thread parked in NuProcess's
+# BasePosixProcess.waitFor under Proyek.getProject, the project.cmd child it waited for
+# already <defunct>, and no NuProcess thread left in the JVM to reap it.  The same state
+# later appeared on macOS, in a Sireum MCP server that had been up for days.  Both project
+# loaders (Proyek.getProject and ProjectUtil's nested project.cmd loader) now run project.cmd
+# with Os.Proc.standard (java.lang.ProcessBuilder) instead; other Os.proc calls still use
+# NuProcess.
+#
 # Exits with the command's status, or 124 (timeout(1)'s) when the watchdog stopped it.
 set -u
 
