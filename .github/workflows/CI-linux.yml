@@ -77,7 +77,10 @@ jobs:
           export PATH="$MUSL_HOME/bin:$PATH"
           export COURSIER_CACHE=$GITHUB_WORKSPACE/Sireum/cache/coursier
           cd $GITHUB_WORKSPACE/Sireum
-          .ci/linux-native.sh
+          # stopped, with a dump of every Java thread, after 30 minutes without output -- see
+          # .ci/watchdog.sh.  This step froze the same way while proyek loaded the project
+          # (2026-12-08, five hours to GitHub's limit); a passing run's longest silence is 9 minutes
+          .ci/watchdog.sh 30 .ci/linux-native.sh
           rm bin/linux/sireum
 
   ci-arm64:
