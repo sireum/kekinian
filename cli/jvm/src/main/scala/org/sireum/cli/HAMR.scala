@@ -41,7 +41,6 @@ import org.sireum.hamr.codegen.microkit.plugins.MicrokitPlugins
 import org.sireum.hamr.ir.{Aadl, JSON => irJSON, MsgPack => irMsgPack}
 import org.sireum.hamr.sysml.integration.IntegrationConstraints.IntegrationConnection
 import org.sireum.hamr.sysml.parser.SysMLGrammar
-import org.sireum.hamr.sysml.stipe.{TypeHierarchy => sysmlTypeHierarchy}
 import org.sireum.logika.NoTransitionSmt2Cache
 import org.sireum.logika.Task.Claim
 import org.sireum.message._
@@ -173,11 +172,13 @@ object HAMR {
       case _ => // no file argument: the system is selected by --system-name
     }
 
-    val results: Either[(sysmlTypeHierarchy, ISZ[ModelUtil.ModelElements], ISZ[FrontEnd.Input], Store, B), Z] = sysmlRun(tipeOpts, reporter)
+    val results: Either[(FrontEnd.Result, ISZ[FrontEnd.Input]), Z] = sysmlRun(tipeOpts, reporter)
 
     if (!reporter.hasError) {
       results match {
-        case Either.Left((th, models, inputs, store, _)) =>
+        case Either.Left((result, inputs)) =>
+          val models = result.models
+          val store = result.store
 
           var fileOptionMap: LibUtil.FileOptionMap = HashMap.empty
           for (input <- inputs) {
@@ -643,16 +644,41 @@ object HAMR {
   }
 
   def sysmlRun(o: Cli.SireumHamrSysmlTipeOption,
-               reporter: Reporter): Either[(sysmlTypeHierarchy, ISZ[ModelUtil.ModelElements], ISZ[FrontEnd.Input], Store, B), Z] = {
+               reporter: Reporter): Either[(FrontEnd.Result, ISZ[FrontEnd.Input]), Z] = {
     if (o.args.isEmpty && o.sourcepath.isEmpty) {
       println(o.help)
       return Either.Right(0)
     }
+
+    def printMessages(all: B): Unit = {
+      if (reporter.hasIssue || (all && reporter.messages.nonEmpty)) {
+        println()
+        if (o.parseableMessages) {
+          Os.printParseableMessages(reporter)
+        } else {
+          reporter.printMessages()
+        }
+      }
+    }
+
+    // the front end HAMR_SYSML_FRONTEND selects (old unless it says new); the new one also reads KerML files, and its
+    // messages are printed even without an issue (its announcement among them)
+    val kindOpt = FrontEnd.selected(reporter)
+    if (kindOpt.isEmpty) {
+      printMessages(F)
+      return Either.Right(INVALID_OPTIONS)
+    }
+    val kind: FrontEnd.Kind.Type = kindOpt.get
+    val isNew: B = kind == FrontEnd.Kind.New
+    def isInput(f: Os.Path): B = {
+      return f.ext == "sysml" || (isNew && f.ext == "kerml")
+    }
+
     var sysmlFiles: ISZ[Os.Path] = ISZ()
     for (p <- o.sourcepath) {
       val cand = Os.path(p)
       if (cand.exists) {
-        sysmlFiles = sysmlFiles ++ Os.Path.walk(cand, T, T, f => f.isFile && f.ext == "sysml")
+        sysmlFiles = sysmlFiles ++ Os.Path.walk(cand, T, T, f => f.isFile && isInput(f))
       } else {
         eprintln(s"Directory does not exist: $cand")
         return Either.Right(FILE_DOES_NOT_EXIST)
@@ -661,7 +687,7 @@ object HAMR {
 
     for (a <- o.args) {
       val cand = Os.path(a)
-      if (cand.isFile && cand.ext == "sysml") {
+      if (cand.isFile && isInput(cand)) {
         sysmlFiles = sysmlFiles :+ cand
       } else {
         eprintln(s"Not a valid SysML v2 file: $cand")
@@ -672,19 +698,12 @@ object HAMR {
     val inputs: ISZ[FrontEnd.Input] = for (f <- sysmlFiles) yield FrontEnd.Input(content = f.read, fileUri = Some(f.toUri))
 
     var store: Store = Map.empty
-    val ret: Either[(sysmlTypeHierarchy, ISZ[ModelUtil.ModelElements], ISZ[FrontEnd.Input], Store, B), Z] = FrontEnd.typeCheck(0, inputs, store, reporter) match {
-      case (Some(th), aadls, s) => Either.Left((th, aadls, inputs, s, reporter.hasError))
-      case _ => Either.Right(1)
-    }
+    // a result that could not check anything (InputError) exits with 1, as before
+    val result = FrontEnd.run(kind = kind, par = 0, inputs = inputs, store = store, reporter = reporter)
+    val ret: Either[(FrontEnd.Result, ISZ[FrontEnd.Input]), Z] =
+      if (result.status == FrontEnd.Status.InputError) Either.Right(1) else Either.Left((result, inputs))
 
-    if (reporter.hasIssue) {
-      println()
-      if (o.parseableMessages) {
-        Os.printParseableMessages(reporter)
-      } else {
-        reporter.printMessages()
-      }
-    }
+    printMessages(isNew)
 
     return ret
   }
@@ -716,10 +735,12 @@ object HAMR {
     var connections: ISZ[(lang.tipe.TypeHierarchy, HashSMap[String, IntegrationConnection])] = ISZ()
     var fileOptionMap: LibUtil.FileOptionMap = HashMap.empty
     sysmlRun(Cli.SireumHamrSysmlTipeOption(o.help, o.args, o.exclude, o.sourcepath, o.parseableMessages), reporter) match {
-      case Either.Left((_, models, inputs, store, hasError)) =>
-        if (hasError) {
+      case Either.Left((result, inputs)) =>
+        if (result.status == FrontEnd.Status.ModelError) {
           return -1
         }
+        val models = result.models
+        val store = result.store
         var fileContentMap = HashMap.empty[String, String]
         for (input <- inputs) {
           fileContentMap = fileContentMap + input.fileUri.get ~> input.content

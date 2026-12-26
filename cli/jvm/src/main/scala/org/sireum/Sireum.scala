@@ -821,8 +821,8 @@ object Sireum {
             }
             cli.HAMR.sysmlRun(o, reporter) match {
               case Either.Right(code) => return code
-              case Either.Left((_, _, _, _, hasError)) =>
-                if (hasError) {
+              case Either.Left((result, _)) =>
+                if (result.status == hamr.sysml.FrontEnd.Status.ModelError) {
                   return -1
                 }
                 println("Well-formed!")
